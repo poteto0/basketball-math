@@ -23,7 +23,10 @@ const (
 	NumStates
 )
 
-const NumPlayers = 5
+const (
+	NumPlayers = 5
+	Ace        = 0 // index of the ace (P1)
+)
 
 var stateNames = [NumStates]string{"IN", "P1", "P2", "P3", "P4", "P5", "OT", "SHOT2"}
 
@@ -103,7 +106,7 @@ func (t *Team) Result(from, _ State, made, attempts int) {
 		if from.IsPlayer() && int(from-P1) == i && attempts > 0 {
 			t.shot(p, made > 0)
 		} else {
-			p.Mental += t.cfg.HealRate
+			p.Mental += t.cfg.Eta * t.cfg.HealRate
 		}
 		p.Mental = math.Max(p.Mental, 0)
 	}
@@ -113,17 +116,19 @@ func (t *Team) Result(from, _ State, made, attempts int) {
 //
 //	s_p(n) = s_base + eta_p * L(n) * (acc(n) - s_base),  L(n) = 1 / (1 + e^{-k (n - n_d)})
 //	dmt    = +eta * s_base (made),  -2 eta (1 - mamba) (missed)
+//
+// Non-shooters recover eta * heal_rate (see Result).
 func (t *Team) shot(p *Player, made bool) {
 	p.Attempts++
 	if made {
 		p.Made++
 	}
 	acc := float64(p.Made) / float64(p.Attempts)
-	l := 1 / (1 + math.Exp(-t.cfg.LogisticK*(float64(p.Attempts)-t.cfg.LogisticX0)))
-	p.Accuracy = p.Base + t.cfg.ShotAccuracyRate*l*(acc-p.Base)
+	l := 1 / (1 + math.Exp(-t.cfg.LogisticK*(float64(p.Attempts)-t.cfg.LogisticOffset)))
+	p.Accuracy = p.Base + t.cfg.EtaP*l*(acc-p.Base)
 	if made {
-		p.Mental += t.cfg.MentalCoefficient * p.Base
+		p.Mental += t.cfg.Eta * p.Base
 	} else {
-		p.Mental -= 2 * t.cfg.MentalCoefficient * (1 - p.Mamba)
+		p.Mental -= 2 * t.cfg.Eta * (1 - p.Mamba)
 	}
 }

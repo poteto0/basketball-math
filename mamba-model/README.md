@@ -1,6 +1,8 @@
 # mamba-model — マンバメンタリティとショットセレクション
 
-[poteto0/mamba-model](https://github.com/poteto0/mamba-model) からの移行。参考: <https://www.youtube.com/watch?v=VchfS2fvQCw>
+元ネタ [poteto0/MambaModel](https://github.com/poteto0/MambaModel)（C++）のモデルと実験設定に合わせて移行
+（Go 版 [poteto0/mamba-model](https://github.com/poteto0/mamba-model) は途中で式・設定が変わっていたため、元ネタ側を正とした）。
+参考: <https://www.youtube.com/watch?v=VchfS2fvQCw>
 
 ## 背景
 
@@ -17,7 +19,8 @@
 
 ## モデル
 
-5 人の選手 $p$ はメンタル $mt_p\ge 0$、ショット成功率 $s_p(n)$、マンバ度 $mamba_p\in[0,1]$ を持つ。1 ポゼッション = 1 本の 2pt シュート。
+エース 1 人（P1）とロールプレイヤー 4 人。各選手 $p$ はメンタル $mt_p\ge 0$、ショット成功率 $s_p(n)$、マンバ度 $mamba_p\in[0,1]$ を持つ。
+1 ポゼッション = 1 本の 2pt シュート。
 
 ### ショット選択（Bradley–Terry）
 
@@ -34,7 +37,7 @@ s_p(n)=s_p^{base}+\eta_p\,L(n)\,\big(acc(n)-s_p^{base}\big),\qquad
 L(n)=\frac{1}{1+e^{-k(n-n_d)}},\qquad acc(n)=\frac{n_{made}(n)}{n}
 $$
 
-$n$ は試投数。初期値は $s_p(0)=s_p^{base}$。
+$n$ は試投数、初期値は $s_p(0)=s_p^{base}$。
 
 ### 結果によるメンタルの変動
 
@@ -42,35 +45,41 @@ $$
 \Delta mt_p=\begin{cases}
 +\eta\, s_p^{base} & (\text{シュートして成功})\\
 -2\eta\,(1-mamba_p) & (\text{シュートして失敗})\\
-+h & (\text{シュートしていない: 回復})
++\eta\, h & (\text{シュートしていない: 回復})
 \end{cases}
 \qquad mt_p\leftarrow\max(mt_p,0)
 $$
 
 $mamba=1$ の選手は外してもメンタルが下がらない = 打ち続ける。
 
-### チーム生成
+### チーム
 
-先頭の `mamba_num` 人がエース（$s^{base}$ = `mamba_shot_percentage`, $mamba$ = `mamba_mental`）。
-残りの選手のマンバ度はチーム平均が 0.5 になるように $\frac{2.5-\text{num}\cdot mamba}{5-\text{num}}$ とする。
+エースは $s^{base}=0.65$、マンバ度 $mamba_{ace}$。ロールプレイヤーは $s^{base}=0.5$、マンバ度はチーム合計を 2.5 に保つよう
+$\frac{2.5-mamba_{ace}}{4}$。全員 $mt(0)=1$。
 
-| パラメータ | 記号 | sample |
+| パラメータ | 記号 | default |
 |---|---|---|
-| `mental_coefficient` | $\eta$ | 0.1 |
-| `heal_rate` | $h$ | 0.05 |
-| `shot_accuracy_rate` | $\eta_p$ | 0.5 |
-| `logistic_k`, `logistic_x0` | $k, n_d$ | 1, 5 |
+| `eta` | $\eta$ | 0.1 |
+| `eta_p` | $\eta_p$ | 0.5 |
+| `heal_rate` | $h$ | 0.05（回復は $\eta h=0.005$） |
+| `logistic_offset`, `logistic_k` | $n_d, k$ | 5, 1 |
 | `ot` | $OT$ | 0.5 |
+| `fallback_shot_percentage` | | 0.3 |
+| `ace_shot_base`, `player_shot_base` | | 0.65, 0.5 |
+| `ace_mamba`, `team_mamba` | | 0.9, 2.5 |
+| `initial_mental` | $mt(0)$ | 1 |
 
-### 元実装からの変更点
+### 実験
 
-- **汎用エンジンに載せた**: `common/game` の `game.Offense` と、結果でモデルの状態を更新する `game.Learner` を実装。
-  ログは `common/event` の共通形式（`event.Recorder`）で、プレイヤー状態のログも Recorder として合成している（`event.Multi`）。
-- **初期成功率**: 元実装では初回シュートまで成功率が 0 だった（各選手の初シュートが必ず外れる）。$s_p^{base}$ から始めるよう修正。
-- **ロジスティック**: 元実装は `Logistic` の引数順が入れ替わっており、実効的に $k=1, n_d=5$ だった（README の式とも一致）。
-  sample 設定はその実効値を明示的に持つ。
-- **乱数**: `crypto/rand` → シード付き `math/rand/v2`（再現可能、スイープでは共通乱数）。
-- 依存ライブラリ（go-json, tslice）は不要になったので外した。
+元ネタと同じく、エースのマンバ度 $mamba_{ace}\in\{0.9, 0.7, 0.5, 0.3\}$ のそれぞれで 10000 回、100 ポゼッションを回し、
+ポゼッションごとの平均 ± 標準偏差（元ネタの `Analysis/ave_plot.py`）と、試合ごとの分布（ボックスプロット）を見る。
+
+### 実装について
+
+- `common/game` の `game.Offense` と、結果でモデルの状態を更新する `game.Learner` を実装して汎用エンジンに載せている。
+  ポゼッションごとの平均・標準偏差は `event.Recorder` として集計（`cmd/mamba` の `tracker`）。
+- 元ネタは乱数を毎回 `random_device` で再シードしていたが、ここではシード付き `math/rand/v2`（再現可能、マンバ度間で共通乱数）。
+- 元ネタは 0〜100 の 101 ポゼッションを回していたが、ここではリポジトリ共通の 100 ポゼッション。
 
 ## 使い方
 
@@ -80,36 +89,44 @@ $mamba=1$ の選手は外してもメンタルが下がらない = 打ち続け�
 cd mamba-model
 go test ./...
 
-# 1 試合（100 ポゼッション）: イベントログと選手状態ログ
-go run ./cmd/mamba play -config configs/sample.json -events out/events.csv -state out/state.csv
-# エースのマンバ度 0..1 x エース人数のスイープ（集計 + 試合ごとの結果）
-go run ./cmd/mamba sweep -games 1000 -num 1,2 -out out/sweep.csv -results out/sweep_games.csv
+# 元ネタの実験: マンバ度 0.9/0.7/0.5/0.3 x 10000 回
+go run ./cmd/mamba sweep -mamba 0.9,0.7,0.5,0.3 -runs 10000 -tracks out/tracks.csv -results out/games.csv
+# 1 試合（イベントログと選手状態ログ）
+go run ./cmd/mamba play -mamba 0.9 -events out/events.csv -state out/state.csv
 
 # 可視化（uv, Python 3.14）
 cd viz && uv run viz.py all
-#   trajectories.png  メンタルと成功率の推移
-#   shooters.png      ポゼッションごとのシューターと成否, 得点推移
-#   sweep.png         マンバ度と得点・エースのシュートシェア（平均）
-#   sweep_box.png     同じく試合ごとのばらつき（ボックスプロット）
+#   tracks.png        ポゼッションごとの平均 ± sd（得点, エースの成功数, メンタル, 成功率）
+#   box.png           試合ごとの得点・エースのシュートシェア・最終メンタルの分布
+#   trajectories.png  1 試合のメンタルと成功率の推移
+#   shooters.png      1 試合のシューターと成否, 得点推移
 ```
 
-## 結果例
+## 結果
+
+| エースのマンバ度 | 得点/試合 | sd | エースのシュートシェア | エース FG% | エースの最終メンタル |
+|---|---|---|---|---|---|
+| 0.9 | 107.08 | 14.39 | 27.6% | 65.6% | 2.35 |
+| 0.7 | 106.38 | 14.65 | 24.7% | 66.0% | 1.93 |
+| 0.5 | 105.41 | 14.79 | 22.0% | 66.1% | 1.59 |
+| 0.3 | 104.88 | 14.80 | 19.8% | 66.6% | 1.33 |
+
+![tracks](docs/tracks.png)
+![box](docs/box.png)
+
+- マンバ度が高いほどエースは外してもメンタルが落ちず、シュートシェアが 20% → 28% に増える。代わりにロールプレイヤーの
+  メンタルは相対的に下がる（ロールのマンバ度は $(2.5-mamba_{ace})/4$ で下がるため）。
+- エースの方が成功率が高い（65% vs 50%）ので、打ち続けるほど平均得点は上がる（0.3 → 0.9 で +2.2 点、標準誤差 ≈ 0.2）。
+  エースの FG% はシェアが増えてもほぼ落ちない（成功率は実績に引っ張られるだけで、疲労や対策は入っていない）。
+- ただし試合ごとのばらつき（sd ≈ 14.5 点）は効果よりずっと大きく、1 試合単位では「打ち続けたから勝った/負けた」は判別できない。
+
+1 試合の例:
 
 ![trajectories](docs/trajectories.png)
 ![shooters](docs/shooters.png)
-![sweep](docs/sweep.png)
-![sweep box](docs/sweep_box.png)
-
-- エースのマンバ度を 0 → 1 にすると、エースのシュートシェアは 17% → 23%（エース 2 人なら 34% → 44%）に増え、
-  得点は 102.5 → 103.8（2 人: 107.8 → 110.9）/100 ポゼッションと緩やかに上がる（標準誤差 ≈ 0.45）。
-  この設定ではエースの方が成功率が高い（65% vs 50%）ので、「外しても打ち続ける」ことは損になっていない。
-- ただし試合ごとのばらつき（得点の IQR ≈ 20 点）はマンバ度の効果（1〜3 点）よりはるかに大きい。
-  1 試合単位で「打ち続けたから勝った/負けた」を判断するのはほぼ不可能で、効果は多数試合の平均にしか現れない。
-- 回復 $h$ が毎ポゼッション全員に入るため、メンタルは全体としてほぼ線形に増え、選択確率の差は試合が進むほど小さくなる。
-  ミスによる低下（$2\eta(1-mamba)$）はロールプレイヤーで 0.12 程度で、回復 2〜3 ポゼッション分にすぎない。
 
 ## TODO
 
 - [ ] エースの基礎成功率をロールプレイヤー以下にしたとき（＝本当に「不調」のとき）の損益分岐
-- [ ] README 元版の「フォールバック時のメンタル低下 $-\eta\, o_t(1-mamba)$」の導入
+- [ ] 元ネタ README の「フォールバック時のオフェンス $o_t\min(sp_i)$ とメンタル低下 $-\eta\, o_t(1-mamba)$」の導入
 - [ ] 平均場近似（期待メンタルの ODE）による解析
