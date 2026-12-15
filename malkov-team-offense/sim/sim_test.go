@@ -14,29 +14,31 @@ func TestGameLogIsConsistent(t *testing.T) {
 		t.Fatal(err)
 	}
 	var buf bytes.Buffer
-	w, err := NewCSVWriter(&buf, teams[0].Name, teams[1].Name)
+	w, err := NewCSVWriter(&buf)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var last Event
-	var pts [2]int
-	g := &Game{Teams: [2]*model.Team{teams[0], teams[1]}, Rng: rand.New(rand.NewPCG(5, 6)), ID: 1}
-	g.Emit = func(e Event) {
-		if e.Time < last.Time {
-			t.Fatalf("time went backwards: %v -> %v", last.Time, e.Time)
+	for _, team := range teams {
+		var last Event
+		pts := 0
+		g := &Game{Team: team, Rng: rand.New(rand.NewPCG(5, 6)), ID: 1, Possessions: 100}
+		g.Emit = func(e Event) {
+			if e.Time < last.Time || e.Possession < last.Possession {
+				t.Fatalf("log went backwards: %+v -> %+v", last, e)
+			}
+			pts += e.Points
+			last = e
+			if err := w.Write(team.Name, e); err != nil {
+				t.Fatal(err)
+			}
 		}
-		pts[e.Team] += e.Points
-		last = e
-		if err := w.Write(e); err != nil {
-			t.Fatal(err)
+		r := g.Play()
+		if r.Points != pts || r.Points != last.Score {
+			t.Fatalf("%s: score mismatch: result %d, summed %d, last event %d", team.Name, r.Points, pts, last.Score)
 		}
-	}
-	r := g.Play()
-	if r.Score != pts || r.Score != last.Score {
-		t.Fatalf("score mismatch: result %v, summed %v, last event %v", r.Score, pts, last.Score)
-	}
-	if r.Score[0] == r.Score[1] || last.Time < 4*periodLen-60 {
-		t.Fatalf("game ended early or tied: %v at %.0fs", r.Score, last.Time)
+		if last.Possession != 100 || last.Period != 4 || r.Chains < 100 {
+			t.Fatalf("%s: unexpected end %+v, chains %d", team.Name, last, r.Chains)
+		}
 	}
 	if err := w.Flush(); err != nil {
 		t.Fatal(err)
@@ -45,7 +47,7 @@ func TestGameLogIsConsistent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(order) != 2 {
+	if len(order) != len(teams) {
 		t.Fatalf("teams in log: %v", order)
 	}
 	for _, name := range order {

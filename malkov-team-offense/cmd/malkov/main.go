@@ -1,7 +1,7 @@
 // Command malkov analyzes and simulates Markov-chain team offenses.
 //
 //	malkov analyze  -teams configs/teams.json [-json out/analysis.json]
-//	malkov simulate -teams configs/teams.json -games 2000 -log 1 -events out/events.csv
+//	malkov simulate -teams configs/teams.json -games 2000 -possessions 100 -log 1 -events out/events.csv
 //	malkov estimate -events out/events.csv [-alpha 1]
 package main
 
@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -65,18 +66,16 @@ func analyze(args []string) error {
 
 func simulate(args []string) error {
 	fs := flag.NewFlagSet("simulate", flag.ExitOnError)
-	path := fs.String("teams", "configs/teams.json", "team definitions (first two are home, away)")
-	games := fs.Int("games", 1000, "number of games")
-	logN := fs.Int("log", 1, "number of games written to the event log")
+	path := fs.String("teams", "configs/teams.json", "team definitions (each simulated on its own)")
+	games := fs.Int("games", 1000, "number of games per team")
+	poss := fs.Int("possessions", 100, "possessions per game")
+	logN := fs.Int("log", 1, "number of games per team written to the event log")
 	events := fs.String("events", "out/events.csv", "event log CSV")
 	seed := fs.Uint64("seed", 1, "random seed")
 	fs.Parse(args)
 	teams, err := model.LoadTeams(*path)
 	if err != nil {
 		return err
-	}
-	if len(teams) < 2 {
-		return fmt.Errorf("need two teams")
 	}
 	if err := os.MkdirAll(filepath.Dir(*events), 0o755); err != nil {
 		return err
@@ -86,51 +85,44 @@ func simulate(args []string) error {
 		return err
 	}
 	defer f.Close()
-	w, err := sim.NewCSVWriter(f, teams[0].Name, teams[1].Name)
+	w, err := sim.NewCSVWriter(f)
 	if err != nil {
 		return err
 	}
 
-	rng := rand.New(rand.NewPCG(*seed, *seed^0x9e3779b97f4a7c15))
-	var wins, pts, chains [2]float64
-	pair := [2]*model.Team(teams[:2])
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintf(tw, "%d games x %d possessions\nteam\tpts/game\tsd\tpts/100poss\tchains/poss\tpts/chain (sim)\tEPP (theory)\n", *games, *poss)
 	var writeErr error
-	for i := 1; i <= *games; i++ {
-		g := &sim.Game{Teams: pair, Rng: rng, ID: i}
-		if i <= *logN {
-			g.Emit = func(e sim.Event) {
-				if writeErr == nil {
-					writeErr = w.Write(e)
+	for _, team := range teams {
+		a, err := team.Analyze()
+		if err != nil {
+			return err
+		}
+		rng := rand.New(rand.NewPCG(*seed, *seed^0x9e3779b97f4a7c15))
+		var sum, sumSq, chains float64
+		for i := 1; i <= *games; i++ {
+			g := &sim.Game{Team: team, Rng: rng, ID: i, Possessions: *poss}
+			if i <= *logN {
+				g.Emit = func(e sim.Event) {
+					if writeErr == nil {
+						writeErr = w.Write(team.Name, e)
+					}
 				}
 			}
+			r := g.Play()
+			p := float64(r.Points)
+			sum, sumSq, chains = sum+p, sumSq+p*p, chains+float64(r.Chains)
 		}
-		r := g.Play()
-		for k := range 2 {
-			pts[k] += float64(r.Score[k])
-			chains[k] += float64(r.Chains[k])
-		}
-		if r.Score[0] > r.Score[1] {
-			wins[0]++
-		} else {
-			wins[1]++
-		}
+		n := float64(*games)
+		mean := sum / n
+		fmt.Fprintf(tw, "%s\t%.1f\t%.1f\t%.1f\t%.3f\t%.3f\t%.3f\n", team.Name, mean,
+			math.Sqrt(max(sumSq/n-mean*mean, 0)), 100*mean/float64(*poss), chains/n/float64(*poss), sum/chains, a.EPP)
 	}
 	if writeErr != nil {
 		return writeErr
 	}
-	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "%d games\nteam\twin%%\tpts/game\tchains/game\tpts/chain (sim)\tEPP (theory)\n", *games)
-	for k := range 2 {
-		a, err := teams[k].Analyze()
-		if err != nil {
-			return err
-		}
-		n := float64(*games)
-		fmt.Fprintf(tw, "%s\t%.1f\t%.1f\t%.1f\t%.3f\t%.3f\n", teams[k].Name,
-			100*wins[k]/n, pts[k]/n, chains[k]/n, pts[k]/chains[k], a.EPP)
-	}
 	tw.Flush()
-	fmt.Printf("event log (%d games): %s\n", min(*logN, *games), *events)
+	fmt.Printf("event log (%d games per team): %s\n", min(*logN, *games), *events)
 	return w.Flush()
 }
 

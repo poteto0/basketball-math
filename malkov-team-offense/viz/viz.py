@@ -21,7 +21,6 @@ TEAM_COLORS = ["#257de0", "#f47230"]  # categorical slots 1-2 (home, away)
 TEXT, TEXT2, GRID = "#191919", "#666666", "#e5e5e5"
 # Half-court positions (ft, basket at origin) used for the network and animation.
 COURT_POS = {"PG": (0, 27), "SG": (-19, 18), "SF": (19, 18), "PF": (-10, 7), "C": (9, 5)}
-PERIOD, OVERTIME = 720, 300  # must match sim/game.go
 
 plt.rcParams.update({
     "axes.edgecolor": GRID, "axes.labelcolor": TEXT2, "xtick.color": TEXT2, "ytick.color": TEXT2,
@@ -30,103 +29,83 @@ plt.rcParams.update({
 })
 
 
-def load_events(path: Path, game: int) -> tuple[pd.DataFrame, list[str]]:
+def load_events(path: Path, game: int) -> pd.DataFrame:
     df = pd.read_csv(path, keep_default_na=False)
-    df = df[df.game == game].reset_index(drop=True)
-    teams = [df.team[df.side == side].iloc[0] for side in ("home", "away")]
-    return df, teams
-
-
-def period_start(period: int) -> float:
-    return PERIOD * min(period - 1, 4) + OVERTIME * max(period - 5, 0)
-
-
-def period_name(period: int) -> str:
-    return f"Q{period}" if period <= 4 else f"OT{period - 4}"
+    return df[df.game == game].reset_index(drop=True)
 
 
 def holder_intervals(df: pd.DataFrame) -> pd.DataFrame:
     """Rows (team, player, start, end): who holds the ball and when.
 
-    A touch lasts until the next event of its chain; a chain cut by the buzzer
-    has no next event, so its last touch lasts until the period ends.
+    A touch lasts until the next event of its chain (every chain ends in an outcome).
     """
-    same_chain = df.chain.shift(-1) == df.chain
-    period_end = (df.period + 1).map(period_start)
-    end = df.time.shift(-1).where(same_chain, period_end)
+    nxt = df.shift(-1)
+    end = nxt.time.where((nxt.team == df.team) & (nxt.chain == df.chain))
     rows = df[df.to.isin(PLAYERS)].assign(end=end)
     return rows.rename(columns={"to": "player", "time": "start"})[["team", "player", "start", "end"]]
 
 
-def period_ticks(ax, df: pd.DataFrame) -> None:
-    periods = range(1, df.period.max() + 1)
-    ax.set_xticks([period_start(p) for p in periods], [period_name(p) for p in periods], ha="left")
-    ax.set_xlim(0, period_start(df.period.max() + 1))
-
-
 def plot_score(df: pd.DataFrame, teams: list[str], out: Path) -> None:
-    scoring = df[df.points > 0]
-    end = period_start(df.period.max() + 1)
-    fig, (ax, lead) = plt.subplots(2, 1, figsize=(10, 6), sharex=True, height_ratios=[2, 1])
-    finals = [int(df.score_home.iloc[-1]), int(df.score_away.iloc[-1])]
+    """Cumulative points against possession number, each team's offense on its own."""
+    fig, ax = plt.subplots(figsize=(10, 4.8))
     for k, team in enumerate(teams):
-        col = f"score_{'home' if k == 0 else 'away'}"
-        ax.step([0, *scoring.time, end], [0, *scoring[col], finals[k]], where="post", color=TEAM_COLORS[k], lw=2)
-        # Leader's label above, trailer's below, so close finals never collide.
-        dy = 7 if finals[k] >= finals[1 - k] else -7
-        ax.annotate(f"{team} {finals[k]}", (end, finals[k]), xytext=(6, dy), textcoords="offset points",
+        d = df[df.team == team]
+        per_poss = d.groupby("possession").points.sum().reindex(range(1, d.possession.max() + 1), fill_value=0)
+        xs, ys = [0, *per_poss.index], [0, *per_poss.cumsum()]
+        ax.step(xs, ys, where="post", color=TEAM_COLORS[k], lw=2)
+        others = [df[df.team == t].score.iloc[-1] for t in teams if t != team]
+        dy = 7 if all(ys[-1] >= o for o in others) else -7
+        ax.annotate(f"{team} {ys[-1]}", (xs[-1], ys[-1]), xytext=(6, dy), textcoords="offset points",
                     va="center", color=TEXT, fontweight="bold")
+    n = df.possession.max()
+    ax.set_xticks([n * q / 4 for q in range(5)], ["0", "Q1", "Q2", "Q3", f"Q4 ({n})"])
+    ax.set_xlim(0, n)
+    ax.set_xlabel("possession")
     ax.set_ylabel("points")
-    ax.set_title("Score progression", loc="left", fontweight="bold")
-
-    diff = (scoring.score_home - scoring.score_away).to_numpy()
-    xs = np.array([0, *scoring.time, end])
-    ys = np.array([0, *diff, finals[0] - finals[1]])
-    lead.step(xs, ys, where="post", color=TEXT2, lw=1.5)
-    for color, mask in ((TEAM_COLORS[0], ys >= 0), (TEAM_COLORS[1], ys <= 0)):
-        lead.fill_between(xs, ys, step="post", where=mask, color=color, alpha=0.25, lw=0)
-    lead.axhline(0, color=TEXT2, lw=0.8)
-    lead.set_ylabel(f"lead (+{teams[0]} / −{teams[1]})")
-    period_ticks(lead, df)
+    ax.set_title("Score progression (each offense simulated on its own)", loc="left", fontweight="bold")
     fig.tight_layout()
     fig.savefig(out / "score.png")
     plt.close(fig)
 
 
-def plot_possession(df: pd.DataFrame, iv: pd.DataFrame, teams: list[str], out: Path, start: float, end: float) -> None:
-    win = iv[(iv.end > start) & (iv.start < end)]
-    lanes = [(t, p) for t in teams for p in PLAYERS]
-    fig, ax = plt.subplots(figsize=(11, 4.8))
-    for y, (team, player) in enumerate(lanes):
-        sel = win[(win.team == team) & (win.player == player)]
-        ax.broken_barh(list(zip(sel.start, sel.end - sel.start)), (y - 0.38, 0.76),
-                       color=TEAM_COLORS[teams.index(team)], lw=0)
-    ends = df[(df.time >= start) & (df.time <= end) & ~df.to.isin(PLAYERS)]
-    y = [lanes.index(k) for k in zip(ends.team, ends["from"])]
+def plot_possession(df: pd.DataFrame, iv: pd.DataFrame, teams: list[str], team: str, out: Path,
+                    start: float, end: float) -> None:
+    color = TEAM_COLORS[teams.index(team)]
+    win = iv[(iv.team == team) & (iv.end > start) & (iv.start < end)]
+    fig, ax = plt.subplots(figsize=(11, 3.4))
+    for y, player in enumerate(PLAYERS):
+        sel = win[win.player == player]
+        ax.broken_barh(list(zip(sel.start, sel.end - sel.start)), (y - 0.38, 0.76), color=color, lw=0)
+    d = df[df.team == team]
+    ends = d[(d.time >= start) & (d.time <= end) & ~d.to.isin(PLAYERS)]
+    y = np.array([PLAYERS.index(p) for p in ends["from"]])
     kinds = np.select([ends.points > 0, ends.attempts > 0], ["scored", "missed"], "lost")
     styles = {"scored": dict(marker="o", c=TEXT), "missed": dict(marker="x", c=TEXT),
               "lost": dict(marker="s", c="white", edgecolors=TEXT)}
     for kind, style in styles.items():
         m = kinds == kind
-        ax.scatter(ends.time[m], np.array(y)[m], s=36, linewidths=1.2, zorder=3, **style)
-    ax.set_yticks(range(len(lanes)), [f"{t} {p}" for t, p in lanes])
+        ax.scatter(ends.time[m], y[m], s=36, linewidths=1.2, zorder=3, **style)
+    for t in d.time[d.chain != d.chain.shift()]:  # chain starts
+        if start <= t <= end:
+            ax.axvline(t, color=GRID, lw=0.8, zorder=0)
+    ax.set_yticks(range(len(PLAYERS)), PLAYERS)
     ax.invert_yaxis()
     ax.set_xlim(start, end)
-    ax.set_xlabel("game time [s]   ●: scored  ×: missed  □: turnover / empty trip")
-    ax.grid(axis="y", visible=False)
-    ax.set_title(f"Who has the ball ({start:.0f}–{end:.0f} s)", loc="left", fontweight="bold")
+    ax.set_xlabel("offensive time [s]   ●: scored  ×: missed  □: turnover")
+    ax.grid(visible=False)
+    ax.set_title(f"{team}: who has the ball ({start:.0f}–{end:.0f} s)", loc="left", fontweight="bold")
     fig.tight_layout()
     fig.savefig(out / "possession.png")
     plt.close(fig)
 
-    # Share of ball-holding time per player over the whole game.
+    # Share of ball-holding time per player over the whole game, per team.
     share = iv.assign(d=iv.end - iv.start).groupby(["team", "player"]).d.sum()
     fig, ax = plt.subplots(figsize=(7, 3.6))
-    width = 0.38
-    for k, team in enumerate(teams):
-        vals = [share.get((team, p), 0) / share[team].sum() for p in PLAYERS]
-        xs = [i + (k - 0.5) * (width + 0.02) for i in range(len(PLAYERS))]
-        ax.bar(xs, vals, width, color=TEAM_COLORS[k], label=team)
+    width = 0.8 / len(teams)
+    for k, tm in enumerate(teams):
+        vals = [share.get((tm, p), 0) / share[tm].sum() for p in PLAYERS]
+        xs = [i + (k - (len(teams) - 1) / 2) * width for i in range(len(PLAYERS))]
+        ax.bar(xs, vals, width - 0.02, color=TEAM_COLORS[k], label=tm)
         for x, v in zip(xs, vals):
             ax.text(x, v + 0.01, f"{v:.0%}", ha="center", fontsize=8, color=TEXT2)
     ax.set_xticks(range(len(PLAYERS)), PLAYERS)
@@ -185,48 +164,42 @@ def plot_network(analysis: list[dict], out: Path) -> None:
     plt.close(fig)
 
 
-def animate(df: pd.DataFrame, iv: pd.DataFrame, teams: list[str], out: Path,
+def animate(df: pd.DataFrame, iv: pd.DataFrame, teams: list[str], team: str, out: Path,
             start: float, end: float, fps: int, step: float) -> None:
+    color = TEAM_COLORS[teams.index(team)]
+    d = df[df.team == team]
+    iv = iv[iv.team == team]
     fig, ax = plt.subplots(figsize=(6, 6.4))
     draw_half_court(ax)
-    dots = {}
-    for k, team in enumerate(teams):
-        for p in PLAYERS:
-            x, y = COURT_POS[p]
-            dots[team, p] = ax.scatter(x, y, s=650, color=TEAM_COLORS[k], ec="white", lw=2, zorder=3)
-            ax.text(x, y, p, ha="center", va="center", color="white", fontweight="bold", zorder=4)
+    for p in PLAYERS:
+        x, y = COURT_POS[p]
+        ax.scatter(x, y, s=650, color=color, ec="white", lw=2, zorder=3)
+        ax.text(x, y, p, ha="center", va="center", color="white", fontweight="bold", zorder=4)
     ball = ax.scatter([], [], s=140, color="#c8641e", ec=TEXT, lw=1, zorder=5)
     board = ax.text(0, 41, "", ha="center", va="center", fontsize=12, fontweight="bold")
     note = ax.text(0, -5.5, "", ha="center", va="top", fontsize=10, color=TEXT2)
-    times = np.arange(start, end, step)
-    starts = np.array([period_start(p) for p in range(1, df.period.max() + 2)])
+    n = d.possession.max()
 
     def frame(t: float):
         cur = iv[(iv.start <= t) & (iv.end > t)]
-        ev = df[df.time <= t].tail(1)
-        h, a = (int(ev.score_home.iloc[0]), int(ev.score_away.iloc[0])) if len(ev) else (0, 0)
-        p = int(np.searchsorted(starts, t, side="right"))
-        clock = starts[p] - t
-        board.set_text(f"{teams[0]} {h} – {a} {teams[1]}    {period_name(p)} {int(clock // 60)}:{int(clock % 60):02d}")
+        ev = d[d.time <= t].tail(1)
+        score, poss = (int(ev.score.iloc[0]), int(ev.possession.iloc[0])) if len(ev) else (0, 1)
+        board.set_text(f"{team} {score} pts    possession {poss}/{n}")
         if len(cur):
-            team, player = cur.team.iloc[0], cur.player.iloc[0]
-            # The offense is drawn on court, the other team is greyed out.
-            for (tm, p), d in dots.items():
-                d.set_alpha(1 if tm == team else 0.08)
-            x, y = COURT_POS[player]
+            x, y = COURT_POS[cur.player.iloc[0]]
             ball.set_offsets([[x + 2.4, y + 2.4]])
-            note.set_text(f"{team}: {player} has the ball")
+            note.set_text(f"{cur.player.iloc[0]} has the ball")
         else:
             ball.set_offsets([[0, 34]])
             if len(ev):
                 e = ev.iloc[0]
                 result = e.note or (f"{e.made}/{e.attempts}" if e.attempts else "")
-                note.set_text(f"{e.team}: {e.to} {result}".strip())
+                note.set_text(f"{e.to} {result}".strip())
             else:
-                note.set_text("tip-off")
-        return [ball, board, note, *dots.values()]
+                note.set_text("start")
+        return [ball, board, note]
 
-    anim = FuncAnimation(fig, frame, frames=times, blit=False)
+    anim = FuncAnimation(fig, frame, frames=np.arange(start, end, step), blit=False)
     anim.save(out / "possession.gif", writer=PillowWriter(fps=fps), dpi=80)
     plt.close(fig)
 
@@ -238,6 +211,7 @@ def main() -> None:
     ap.add_argument("--analysis", type=Path, default=Path("../out/analysis.json"))
     ap.add_argument("--out", type=Path, default=Path("../out/figs"))
     ap.add_argument("--game", type=int, default=1)
+    ap.add_argument("--team", help="team for possession/animate (default: first in the log)")
     ap.add_argument("--start", type=float, default=0, help="window start [s] for possession/animate")
     ap.add_argument("--end", type=float, default=180, help="window end [s] for possession/animate")
     ap.add_argument("--fps", type=int, default=8)
@@ -246,16 +220,18 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
 
     if args.what != "network":
-        df, teams = load_events(args.events, args.game)
+        df = load_events(args.events, args.game)
+        teams = list(dict.fromkeys(df.team))
+        team = args.team or teams[0]
         iv = holder_intervals(df)
     if args.what in ("score", "all"):
         plot_score(df, teams, args.out)
     if args.what in ("possession", "all"):
-        plot_possession(df, iv, teams, args.out, args.start, args.end)
+        plot_possession(df, iv, teams, team, args.out, args.start, args.end)
     if args.what in ("network", "all"):
         plot_network(json.loads(args.analysis.read_text()), args.out)
     if args.what in ("animate", "all"):
-        animate(df, iv, teams, args.out, args.start, args.end, args.fps, args.step)
+        animate(df, iv, teams, team, args.out, args.start, args.end, args.fps, args.step)
     print(f"figures written to {args.out}")
 
 

@@ -11,29 +11,22 @@ import (
 	"github.com/poteto0/basketball-math/malkov-team-offense/model"
 )
 
-var (
-	header = []string{"game", "period", "time", "side", "team", "chain", "from", "to",
-		"made", "attempts", "note", "points", "score_home", "score_away"}
-	sides = [2]string{"home", "away"}
-)
+var header = []string{"team", "game", "period", "time", "possession", "chain", "from", "to",
+	"made", "attempts", "note", "points", "score"}
 
 // CSVWriter writes events as CSV rows.
-type CSVWriter struct {
-	w     *csv.Writer
-	names [2]string
-}
+type CSVWriter struct{ w *csv.Writer }
 
-func NewCSVWriter(w io.Writer, home, away string) (*CSVWriter, error) {
-	cw := &CSVWriter{w: csv.NewWriter(w), names: [2]string{home, away}}
+func NewCSVWriter(w io.Writer) (*CSVWriter, error) {
+	cw := &CSVWriter{w: csv.NewWriter(w)}
 	return cw, cw.w.Write(header)
 }
 
-func (c *CSVWriter) Write(e Event) error {
+func (c *CSVWriter) Write(team string, e Event) error {
 	return c.w.Write([]string{
-		strconv.Itoa(e.Game), strconv.Itoa(e.Period), strconv.FormatFloat(e.Time, 'f', 2, 64),
-		sides[e.Team], c.names[e.Team], strconv.Itoa(e.Chain), e.From.String(), e.To.String(),
-		strconv.Itoa(e.Made), strconv.Itoa(e.Attempts), e.Note,
-		strconv.Itoa(e.Points), strconv.Itoa(e.Score[0]), strconv.Itoa(e.Score[1]),
+		team, strconv.Itoa(e.Game), strconv.Itoa(e.Period), strconv.FormatFloat(e.Time, 'f', 2, 64),
+		strconv.Itoa(e.Possession), strconv.Itoa(e.Chain), e.From.String(), e.To.String(),
+		strconv.Itoa(e.Made), strconv.Itoa(e.Attempts), e.Note, strconv.Itoa(e.Points), strconv.Itoa(e.Score),
 	})
 }
 
@@ -68,7 +61,7 @@ func ReadCounters(r io.Reader) ([]string, map[string]*model.Counter, error) {
 		if err := errors.Join(err1, err2, err3, err4); err != nil {
 			return nil, nil, fmt.Errorf("bad row %v: %w", row, err)
 		}
-		team := row[4]
+		team := row[0]
 		c := counters[team]
 		if c == nil {
 			c = &model.Counter{}
