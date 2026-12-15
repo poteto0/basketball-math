@@ -90,19 +90,9 @@ func (t *Team) Normalize() error {
 		if err := normalize(t.P[s][:], s.String()); err != nil {
 			return err
 		}
-		if t.P[s][s] != 0 {
-			return fmt.Errorf("self loop on %s", s)
-		}
-		for _, e := range Entries {
-			if t.P[s][e] != 0 {
-				return fmt.Errorf("transition %s->%s into an entry state", s, e)
-			}
-		}
-		if s.IsEntry() {
-			for _, o := range Outcomes {
-				if t.P[s][o] != 0 {
-					return fmt.Errorf("entry %s must pass to a player before %s", s, o)
-				}
+		for to, p := range t.P[s] {
+			if p != 0 && !allowed(s, State(to)) {
+				return fmt.Errorf("transition %s->%s is not allowed", s, State(to))
 			}
 		}
 	}
@@ -126,16 +116,28 @@ func normalize(row []float64, name string) error {
 	return nil
 }
 
-// ShotValue returns the expected points of player i ending the chain in outcome o.
-func (t *Team) ShotValue(i int, o State) float64 {
-	p := t.Players[i]
+// allowed reports whether the chain structure permits from->to: no self loops,
+// never back into an entry state, and entries must pass to a player first.
+func allowed(from, to State) bool {
+	return from != to && !to.IsEntry() && !(from.IsEntry() && to.IsOutcome())
+}
+
+// Attempt describes how outcome o is scored: the number of attempts, the success
+// probability of each and the points per make. A shooting foul is two free throws.
+func (p Player) Attempt(o State) (attempts int, pct float64, pts int) {
 	switch o {
 	case Shot2:
-		return 2 * p.FG2
+		return 1, p.FG2, 2
 	case Shot3:
-		return 3 * p.FG3
+		return 1, p.FG3, 3
 	case Foul:
-		return 2 * p.FT
+		return 2, p.FT, 1
 	}
-	return 0
+	return 0, 0, 0
+}
+
+// ShotValue returns the expected points of player i ending the chain in outcome o.
+func (t *Team) ShotValue(i int, o State) float64 {
+	n, pct, pts := t.Players[i].Attempt(o)
+	return float64(n*pts) * pct
 }

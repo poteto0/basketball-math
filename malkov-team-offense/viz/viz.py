@@ -11,6 +11,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 from matplotlib.animation import FuncAnimation, PillowWriter
 from matplotlib.patches import Arc, Circle, Rectangle
@@ -20,7 +21,7 @@ TEAM_COLORS = ["#257de0", "#f47230"]  # categorical slots 1-2 (home, away)
 TEXT, TEXT2, GRID = "#191919", "#666666", "#e5e5e5"
 # Half-court positions (ft, basket at origin) used for the network and animation.
 COURT_POS = {"PG": (0, 27), "SG": (-19, 18), "SF": (19, 18), "PF": (-10, 7), "C": (9, 5)}
-PERIOD = 720
+PERIOD, OVERTIME = 720, 300  # must match sim/game.go
 
 plt.rcParams.update({
     "axes.edgecolor": GRID, "axes.labelcolor": TEXT2, "xtick.color": TEXT2, "ytick.color": TEXT2,
@@ -32,26 +33,40 @@ plt.rcParams.update({
 def load_events(path: Path, game: int) -> tuple[pd.DataFrame, list[str]]:
     df = pd.read_csv(path, keep_default_na=False)
     df = df[df.game == game].reset_index(drop=True)
-    teams = list(dict.fromkeys(df.team))  # home first: it always opens the game
+    teams = [df.team[df.side == side].iloc[0] for side in ("home", "away")]
     return df, teams
 
 
+def period_start(period: int) -> float:
+    return PERIOD * min(period - 1, 4) + OVERTIME * max(period - 5, 0)
+
+
+def period_name(period: int) -> str:
+    return f"Q{period}" if period <= 4 else f"OT{period - 4}"
+
+
 def holder_intervals(df: pd.DataFrame) -> pd.DataFrame:
-    """Rows (team, player, start, end): who holds the ball and when."""
-    nxt = df.time.shift(-1).fillna(df.time.iloc[-1])
-    rows = df[df.to.isin(PLAYERS)].assign(end=nxt)
-    return rows.rename(columns={"to": "player", "time": "start"})[["team", "player", "start", "end", "chain"]]
+    """Rows (team, player, start, end): who holds the ball and when.
+
+    A touch lasts until the next event of its chain; a chain cut by the buzzer
+    has no next event, so its last touch lasts until the period ends.
+    """
+    same_chain = df.chain.shift(-1) == df.chain
+    period_end = (df.period + 1).map(period_start)
+    end = df.time.shift(-1).where(same_chain, period_end)
+    rows = df[df.to.isin(PLAYERS)].assign(end=end)
+    return rows.rename(columns={"to": "player", "time": "start"})[["team", "player", "start", "end"]]
 
 
-def quarter_ticks(ax, end: float) -> None:
-    ticks = list(range(0, int(end) + 1, PERIOD))
-    ax.set_xticks(ticks, [f"Q{i + 1}" if i < 4 else f"OT{i - 3}" for i in range(len(ticks))], ha="left")
-    ax.set_xlim(0, end)
+def period_ticks(ax, df: pd.DataFrame) -> None:
+    periods = range(1, df.period.max() + 1)
+    ax.set_xticks([period_start(p) for p in periods], [period_name(p) for p in periods], ha="left")
+    ax.set_xlim(0, period_start(df.period.max() + 1))
 
 
 def plot_score(df: pd.DataFrame, teams: list[str], out: Path) -> None:
     scoring = df[df.points > 0]
-    end = df.time.max()
+    end = period_start(df.period.max() + 1)
     fig, (ax, lead) = plt.subplots(2, 1, figsize=(10, 6), sharex=True, height_ratios=[2, 1])
     finals = [int(df.score_home.iloc[-1]), int(df.score_away.iloc[-1])]
     for k, team in enumerate(teams):
@@ -64,36 +79,36 @@ def plot_score(df: pd.DataFrame, teams: list[str], out: Path) -> None:
     ax.set_ylabel("points")
     ax.set_title("Score progression", loc="left", fontweight="bold")
 
-    diff = [0, *(scoring.score_home - scoring.score_away)]
-    t = [0, *scoring.time]
-    lead.step([*t, end], [*diff, diff[-1]], where="post", color=TEXT2, lw=1.5)
-    lead.fill_between([*t, end], [*diff, diff[-1]], step="post", where=[d >= 0 for d in [*diff, diff[-1]]],
-                      color=TEAM_COLORS[0], alpha=0.25, lw=0)
-    lead.fill_between([*t, end], [*diff, diff[-1]], step="post", where=[d <= 0 for d in [*diff, diff[-1]]],
-                      color=TEAM_COLORS[1], alpha=0.25, lw=0)
+    diff = (scoring.score_home - scoring.score_away).to_numpy()
+    xs = np.array([0, *scoring.time, end])
+    ys = np.array([0, *diff, finals[0] - finals[1]])
+    lead.step(xs, ys, where="post", color=TEXT2, lw=1.5)
+    for color, mask in ((TEAM_COLORS[0], ys >= 0), (TEAM_COLORS[1], ys <= 0)):
+        lead.fill_between(xs, ys, step="post", where=mask, color=color, alpha=0.25, lw=0)
     lead.axhline(0, color=TEXT2, lw=0.8)
     lead.set_ylabel(f"lead (+{teams[0]} / −{teams[1]})")
-    quarter_ticks(lead, end)
+    period_ticks(lead, df)
     fig.tight_layout()
     fig.savefig(out / "score.png")
     plt.close(fig)
 
 
-def plot_possession(df: pd.DataFrame, teams: list[str], out: Path, start: float, end: float) -> None:
-    iv = holder_intervals(df)
-    iv = iv[(iv.end > start) & (iv.start < end)]
+def plot_possession(df: pd.DataFrame, iv: pd.DataFrame, teams: list[str], out: Path, start: float, end: float) -> None:
+    win = iv[(iv.end > start) & (iv.start < end)]
     lanes = [(t, p) for t in teams for p in PLAYERS]
     fig, ax = plt.subplots(figsize=(11, 4.8))
     for y, (team, player) in enumerate(lanes):
-        sel = iv[(iv.team == team) & (iv.player == player)]
+        sel = win[(win.team == team) & (win.player == player)]
         ax.broken_barh(list(zip(sel.start, sel.end - sel.start)), (y - 0.38, 0.76),
                        color=TEAM_COLORS[teams.index(team)], lw=0)
-    shots = df[(df.time >= start) & (df.time <= end) & df.to.isin(["SHOT2", "SHOT3", "FOUL", "TO"])]
-    for _, e in shots.iterrows():
-        y = lanes.index((e.team, e["from"]))
-        marker = {"made": "o", "miss": "x"}.get(e.result, "o" if e.points else "s")
-        face = TEXT if e.points else "white"
-        ax.plot(e.time, y, marker=marker, ms=6, mfc=face, mec=TEXT, mew=1.2, ls="none")
+    ends = df[(df.time >= start) & (df.time <= end) & ~df.to.isin(PLAYERS)]
+    y = [lanes.index(k) for k in zip(ends.team, ends["from"])]
+    kinds = np.select([ends.points > 0, ends.attempts > 0], ["scored", "missed"], "lost")
+    styles = {"scored": dict(marker="o", c=TEXT), "missed": dict(marker="x", c=TEXT),
+              "lost": dict(marker="s", c="white", edgecolors=TEXT)}
+    for kind, style in styles.items():
+        m = kinds == kind
+        ax.scatter(ends.time[m], np.array(y)[m], s=36, linewidths=1.2, zorder=3, **style)
     ax.set_yticks(range(len(lanes)), [f"{t} {p}" for t, p in lanes])
     ax.invert_yaxis()
     ax.set_xlim(start, end)
@@ -105,7 +120,6 @@ def plot_possession(df: pd.DataFrame, teams: list[str], out: Path, start: float,
     plt.close(fig)
 
     # Share of ball-holding time per player over the whole game.
-    iv = holder_intervals(df)
     share = iv.assign(d=iv.end - iv.start).groupby(["team", "player"]).d.sum()
     fig, ax = plt.subplots(figsize=(7, 3.6))
     width = 0.38
@@ -171,8 +185,8 @@ def plot_network(analysis: list[dict], out: Path) -> None:
     plt.close(fig)
 
 
-def animate(df: pd.DataFrame, teams: list[str], out: Path, start: float, end: float, fps: int, step: float) -> None:
-    iv = holder_intervals(df)
+def animate(df: pd.DataFrame, iv: pd.DataFrame, teams: list[str], out: Path,
+            start: float, end: float, fps: int, step: float) -> None:
     fig, ax = plt.subplots(figsize=(6, 6.4))
     draw_half_court(ax)
     dots = {}
@@ -184,16 +198,16 @@ def animate(df: pd.DataFrame, teams: list[str], out: Path, start: float, end: fl
     ball = ax.scatter([], [], s=140, color="#c8641e", ec=TEXT, lw=1, zorder=5)
     board = ax.text(0, 41, "", ha="center", va="center", fontsize=12, fontweight="bold")
     note = ax.text(0, -5.5, "", ha="center", va="top", fontsize=10, color=TEXT2)
-    times = [start + i * step for i in range(int((end - start) / step))]
-    played = df[df.points > 0]
+    times = np.arange(start, end, step)
+    starts = np.array([period_start(p) for p in range(1, df.period.max() + 2)])
 
     def frame(t: float):
         cur = iv[(iv.start <= t) & (iv.end > t)]
-        last = played[played.time <= t]
-        h, a = (int(last.score_home.iloc[-1]), int(last.score_away.iloc[-1])) if len(last) else (0, 0)
-        q = min(int(t // PERIOD), 3) + 1
-        clock = PERIOD - (t - (q - 1) * PERIOD)
-        board.set_text(f"{teams[0]} {h} – {a} {teams[1]}    Q{q} {int(clock // 60)}:{int(clock % 60):02d}")
+        ev = df[df.time <= t].tail(1)
+        h, a = (int(ev.score_home.iloc[0]), int(ev.score_away.iloc[0])) if len(ev) else (0, 0)
+        p = int(np.searchsorted(starts, t, side="right"))
+        clock = starts[p] - t
+        board.set_text(f"{teams[0]} {h} – {a} {teams[1]}    {period_name(p)} {int(clock // 60)}:{int(clock % 60):02d}")
         if len(cur):
             team, player = cur.team.iloc[0], cur.player.iloc[0]
             # The offense is drawn on court, the other team is greyed out.
@@ -204,8 +218,12 @@ def animate(df: pd.DataFrame, teams: list[str], out: Path, start: float, end: fl
             note.set_text(f"{team}: {player} has the ball")
         else:
             ball.set_offsets([[0, 34]])
-            ev = df[df.time <= t].tail(1)
-            note.set_text(f"{ev['to'].iloc[0]} {ev.result.iloc[0]}".strip() if len(ev) else "tip-off")
+            if len(ev):
+                e = ev.iloc[0]
+                result = e.note or (f"{e.made}/{e.attempts}" if e.attempts else "")
+                note.set_text(f"{e.team}: {e.to} {result}".strip())
+            else:
+                note.set_text("tip-off")
         return [ball, board, note, *dots.values()]
 
     anim = FuncAnimation(fig, frame, frames=times, blit=False)
@@ -227,17 +245,17 @@ def main() -> None:
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
-    needs_events = args.what != "network"
-    if needs_events:
+    if args.what != "network":
         df, teams = load_events(args.events, args.game)
+        iv = holder_intervals(df)
     if args.what in ("score", "all"):
         plot_score(df, teams, args.out)
     if args.what in ("possession", "all"):
-        plot_possession(df, teams, args.out, args.start, args.end)
+        plot_possession(df, iv, teams, args.out, args.start, args.end)
     if args.what in ("network", "all"):
         plot_network(json.loads(args.analysis.read_text()), args.out)
     if args.what in ("animate", "all"):
-        animate(df, teams, args.out, args.start, args.end, args.fps, args.step)
+        animate(df, iv, teams, args.out, args.start, args.end, args.fps, args.step)
     print(f"figures written to {args.out}")
 
 

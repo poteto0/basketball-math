@@ -5,25 +5,30 @@ package model
 type Counter struct {
 	N     [NumStates][NumStates]float64
 	start [NumStates]float64
-	// made/att per player per outcome (Shot2, Shot3, Foul) for shooting %.
+	// made/att per player per outcome, for shooting percentages.
 	made, att [NumPlayers][NumStates]float64
 }
 
-// Chain records an entry and the sequence of transitions of one chain.
-func (c *Counter) Chain(states []State) {
-	if len(states) == 0 {
-		return
+// Step records one transition. An entry state can only start a chain, so it
+// also counts towards the start distribution.
+func (c *Counter) Step(from, to State) {
+	if from.IsEntry() {
+		c.start[from]++
 	}
-	c.start[states[0]]++
+	c.N[from][to]++
+}
+
+// Chain records every transition of a chain.
+func (c *Counter) Chain(states []State) {
 	for k := 1; k < len(states); k++ {
-		c.N[states[k-1]][states[k]]++
+		c.Step(states[k-1], states[k])
 	}
 }
 
-// Shot records a shot (or free-throw pair: made counts made free throws out of 2).
-func (c *Counter) Shot(player int, o State, made, attempts float64) {
-	c.made[player][o] += made
-	c.att[player][o] += attempts
+// Shot records made out of attempts for a player ending a chain in outcome o.
+func (c *Counter) Shot(player int, o State, made, attempts int) {
+	c.made[player][o] += float64(made)
+	c.att[player][o] += float64(attempts)
 }
 
 // Estimate builds a Team from the counts with additive (Dirichlet) smoothing
@@ -31,11 +36,10 @@ func (c *Counter) Shot(player int, o State, made, attempts float64) {
 func (c *Counter) Estimate(name string, alpha float64) (*Team, error) {
 	t := &Team{Name: name}
 	for s := State(0); s < firstOutcome; s++ {
-		for to := firstPlayer; to < NumStates; to++ {
-			if to == s || (s.IsEntry() && to.IsOutcome()) {
-				continue
+		for to := State(0); to < NumStates; to++ {
+			if allowed(s, to) {
+				t.P[s][to] = c.N[s][to] + alpha
 			}
-			t.P[s][to] = c.N[s][to] + alpha
 		}
 	}
 	for _, e := range Entries {

@@ -40,18 +40,9 @@ func TestInvert(t *testing.T) {
 
 // walk samples one chain from the team's start distribution.
 func walk(tm *Team, rng *rand.Rand) []State {
-	pick := func(row []float64) State {
-		u := rng.Float64()
-		for s, p := range row {
-			if u -= p; u < 0 {
-				return State(s)
-			}
-		}
-		return Turnover
-	}
-	path := []State{pick(tm.Start[:])}
+	path := []State{Sample(tm.Start[:], rng)}
 	for !path[len(path)-1].IsOutcome() {
-		path = append(path, pick(tm.P[path[len(path)-1]][:]))
+		path = append(path, Sample(tm.P[path[len(path)-1]][:], rng))
 	}
 	return path
 }

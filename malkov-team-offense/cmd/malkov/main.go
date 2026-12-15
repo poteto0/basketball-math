@@ -93,9 +93,10 @@ func simulate(args []string) error {
 
 	rng := rand.New(rand.NewPCG(*seed, *seed^0x9e3779b97f4a7c15))
 	var wins, pts, chains [2]float64
+	pair := [2]*model.Team(teams[:2])
 	var writeErr error
 	for i := 1; i <= *games; i++ {
-		g := &sim.Game{Teams: [2]*model.Team{teams[0], teams[1]}, Rng: rng, ID: i}
+		g := &sim.Game{Teams: pair, Rng: rng, ID: i}
 		if i <= *logN {
 			g.Emit = func(e sim.Event) {
 				if writeErr == nil {
@@ -184,8 +185,11 @@ func printAnalysis(w io.Writer, a *model.Analysis) {
 	fmt.Fprintf(w, "== %s ==\n", a.Team)
 	fmt.Fprintf(w, "EPP %.3f  passes/chain %.2f  team entropy %.3f bits  clustering %.3f  uphill %.1f%%\n",
 		a.EPP, a.Passes, a.TeamEntropy, a.Clustering, 100*a.Uphill)
-	fmt.Fprintf(w, "outcomes: 2PA %.3f  3PA %.3f  foul %.3f  TO %.3f\n",
-		a.Outcome["SHOT2"], a.Outcome["SHOT3"], a.Outcome["FOUL"], a.Outcome["TO"])
+	fmt.Fprint(w, "outcomes:")
+	for _, o := range model.Outcomes {
+		fmt.Fprintf(w, "  %s %.3f", o, a.Outcome[o.String()])
+	}
+	fmt.Fprintln(w)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
 	fmt.Fprintln(tw, "player\tvisits\tflow\tshot share\tpts/att\tin\tout\tentropy\tclust\t")
 	for _, p := range a.Players {
