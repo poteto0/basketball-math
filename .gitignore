@@ -1,0 +1,5 @@
+.direnv/
+result
+**/out/
+**/.venv/
+__pycache__/
