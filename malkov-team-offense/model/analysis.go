@@ -1,6 +1,11 @@
 package model
 
-import "math"
+import (
+	"math"
+
+	"github.com/poteto0/basketball-math/utils/linalg"
+	"github.com/poteto0/basketball-math/utils/prob"
+)
 
 // Analysis contains the closed-form properties of a team's absorbing chain.
 //
@@ -57,7 +62,7 @@ func (t *Team) Fundamental() ([][]float64, error) {
 		}
 		a[i][i]++
 	}
-	return invert(a)
+	return linalg.Invert(a)
 }
 
 // Analyze computes the closed-form chain properties and network metrics.
@@ -96,7 +101,7 @@ func (t *Team) Analyze() (*Analysis, error) {
 		if attempts > 0 {
 			pm.Efficiency /= attempts
 		}
-		pm.Entropy = entropy(t.P[ps][:])
+		pm.Entropy = prob.Entropy(t.P[ps][:])
 		a.TeamEntropy += pm.Visits * pm.Entropy
 		for j, pj := range Players {
 			f := pm.Visits * t.P[ps][pj]
@@ -126,16 +131,6 @@ func (t *Team) Analyze() (*Analysis, error) {
 		a.Clustering += cc[i] / NumPlayers
 	}
 	return a, nil
-}
-
-func entropy(p []float64) float64 {
-	h := 0.0
-	for _, x := range p {
-		if x > 0 {
-			h -= x * math.Log2(x)
-		}
-	}
-	return h
 }
 
 // clustering returns the Onnela et al. weighted clustering coefficient of each

@@ -15,29 +15,6 @@ func loadTeams(t *testing.T) []*Team {
 	return teams
 }
 
-func TestInvert(t *testing.T) {
-	a := [][]float64{{4, 7, 2}, {3, 6, 1}, {2, 5, 3}}
-	inv, err := invert(a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := range a {
-		for j := range a {
-			s := 0.0
-			for k := range a {
-				s += a[i][k] * inv[k][j]
-			}
-			want := 0.0
-			if i == j {
-				want = 1
-			}
-			if math.Abs(s-want) > 1e-9 {
-				t.Fatalf("A*inv(A)[%d][%d] = %v", i, j, s)
-			}
-		}
-	}
-}
-
 // walk samples one chain from the team's start distribution.
 func walk(tm *Team, rng *rand.Rand) []State {
 	path := []State{Sample(tm.Start[:], rng)}

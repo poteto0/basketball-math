@@ -1,5 +1,11 @@
 package model
 
+import (
+	"io"
+
+	"github.com/poteto0/basketball-math/utils/event"
+)
+
 // Counter accumulates observed transitions for maximum-likelihood estimation
 // of a team's chain: P_ij = (n_ij + alpha) / sum_k (n_ik + alpha) over allowed k.
 type Counter struct {
@@ -61,4 +67,33 @@ func ratio(a, b float64) float64 {
 		return 0
 	}
 	return a / b
+}
+
+// CountLog streams an event log into one Counter per team.
+// The returned slice keeps the order in which teams first appear.
+func CountLog(r io.Reader) ([]string, map[string]*Counter, error) {
+	var order []string
+	counters := map[string]*Counter{}
+	err := event.ReadCSV(r, func(e event.Event) error {
+		from, err := ParseState(e.From)
+		if err != nil {
+			return err
+		}
+		to, err := ParseState(e.To)
+		if err != nil {
+			return err
+		}
+		c := counters[e.Team]
+		if c == nil {
+			c = &Counter{}
+			counters[e.Team] = c
+			order = append(order, e.Team)
+		}
+		c.Step(from, to)
+		if e.Attempts > 0 {
+			c.Shot(from.Player(), to, e.Made, e.Attempts)
+		}
+		return nil
+	})
+	return order, counters, err
 }

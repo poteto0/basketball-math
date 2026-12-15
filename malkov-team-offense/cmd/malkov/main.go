@@ -17,7 +17,8 @@ import (
 	"text/tabwriter"
 
 	"github.com/poteto0/basketball-math/malkov-team-offense/model"
-	"github.com/poteto0/basketball-math/malkov-team-offense/sim"
+	"github.com/poteto0/basketball-math/utils/event"
+	"github.com/poteto0/basketball-math/utils/game"
 )
 
 func main() {
@@ -85,14 +86,13 @@ func simulate(args []string) error {
 		return err
 	}
 	defer f.Close()
-	w, err := sim.NewCSVWriter(f)
+	w, err := event.NewCSV(f)
 	if err != nil {
 		return err
 	}
 
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintf(tw, "%d games x %d possessions\nteam\tpts/game\tsd\tpts/100poss\tchains/poss\tpts/chain (sim)\tEPP (theory)\n", *games, *poss)
-	var writeErr error
 	for _, team := range teams {
 		a, err := team.Analyze()
 		if err != nil {
@@ -101,15 +101,15 @@ func simulate(args []string) error {
 		rng := rand.New(rand.NewPCG(*seed, *seed^0x9e3779b97f4a7c15))
 		var sum, sumSq, chains float64
 		for i := 1; i <= *games; i++ {
-			g := &sim.Game{Team: team, Rng: rng, ID: i, Possessions: *poss}
+			g := &game.Game[model.State]{Team: team.Name, Offense: team, Rules: game.NBA,
+				Rng: rng, ID: i, Possessions: *poss}
 			if i <= *logN {
-				g.Emit = func(e sim.Event) {
-					if writeErr == nil {
-						writeErr = w.Write(team.Name, e)
-					}
-				}
+				g.Recorder = w
 			}
-			r := g.Play()
+			r, err := g.Play()
+			if err != nil {
+				return err
+			}
 			p := float64(r.Points)
 			sum, sumSq, chains = sum+p, sumSq+p*p, chains+float64(r.Chains)
 		}
@@ -117,9 +117,6 @@ func simulate(args []string) error {
 		mean := sum / n
 		fmt.Fprintf(tw, "%s\t%.1f\t%.1f\t%.1f\t%.3f\t%.3f\t%.3f\n", team.Name, mean,
 			math.Sqrt(max(sumSq/n-mean*mean, 0)), 100*mean/float64(*poss), chains/n/float64(*poss), sum/chains, a.EPP)
-	}
-	if writeErr != nil {
-		return writeErr
 	}
 	tw.Flush()
 	fmt.Printf("event log (%d games per team): %s\n", min(*logN, *games), *events)
@@ -136,7 +133,7 @@ func estimate(args []string) error {
 		return err
 	}
 	defer f.Close()
-	order, counters, err := sim.ReadCounters(f)
+	order, counters, err := model.CountLog(f)
 	if err != nil {
 		return err
 	}

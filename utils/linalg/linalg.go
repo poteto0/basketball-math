@@ -1,13 +1,14 @@
-package model
+// Package linalg holds small dense linear-algebra helpers.
+package linalg
 
 import (
 	"errors"
 	"math"
 )
 
-// invert returns the inverse of the square matrix a by Gauss-Jordan elimination
+// Invert returns the inverse of the square matrix a by Gauss-Jordan elimination
 // with partial pivoting. a is not modified.
-func invert(a [][]float64) ([][]float64, error) {
+func Invert(a [][]float64) ([][]float64, error) {
 	n := len(a)
 	m := make([][]float64, n)
 	for i := range a {
