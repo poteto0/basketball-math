@@ -10,9 +10,9 @@
     in {
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
-          packages = with pkgs; [ go gopls gotools uv python313 ];
+          packages = with pkgs; [ go_1_26 gopls gotools uv python314 ];
           shellHook = ''
-            export UV_PYTHON=${pkgs.python313}/bin/python3
+            export UV_PYTHON=${pkgs.python314}/bin/python3
             export UV_PYTHON_DOWNLOADS=never
           '';
         };

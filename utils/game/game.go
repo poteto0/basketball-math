@@ -37,6 +37,13 @@ type Offense[S State] interface {
 	ORebProb() float64
 }
 
+// Learner is an optional Offense extension for models whose state depends on
+// results: Result is called after every chain ending is resolved and before
+// the event is recorded, with made out of attempts (0/0 for a turnover).
+type Learner[S State] interface {
+	Result(from, to S, made, attempts int)
+}
+
 // Rules are the clock rules of the game.
 type Rules struct {
 	ShotClock float64 // full shot clock
@@ -90,6 +97,9 @@ func (g *Game[S]) playChain(s S) bool {
 		next, dt := g.Offense.Step(s, g.Rng)
 		if dt >= g.clock {
 			g.t += g.clock
+			if l, ok := g.Offense.(Learner[S]); ok {
+				l.Result(s, s, 0, 0)
+			}
 			g.record(event.Event{From: s.String(), To: event.Turnover, Note: event.ShotClock})
 			return false
 		}
@@ -110,6 +120,9 @@ func (g *Game[S]) finish(from, to S, out Outcome) bool {
 		if lastMade {
 			made++
 		}
+	}
+	if l, ok := g.Offense.(Learner[S]); ok {
+		l.Result(from, to, made, out.Attempts)
 	}
 	g.record(event.Event{From: from.String(), To: to.String(), Made: made, Attempts: out.Attempts,
 		Points: made * out.Points})

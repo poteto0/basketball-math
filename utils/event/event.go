@@ -45,6 +45,18 @@ type RecorderFunc func(Event) error
 
 func (f RecorderFunc) Record(e Event) error { return f(e) }
 
+// Multi sends every event to each recorder in order and stops at the first error.
+type Multi []Recorder
+
+func (m Multi) Record(e Event) error {
+	for _, r := range m {
+		if err := r.Record(e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 var header = []string{"team", "game", "period", "time", "possession", "chain", "from", "to",
 	"made", "attempts", "note", "points", "score"}
 

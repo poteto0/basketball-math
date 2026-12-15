@@ -63,3 +63,23 @@ func TestShotClockViolation(t *testing.T) {
 		t.Fatalf("want shot clock violation at 24 s, got %+v", last)
 	}
 }
+
+// learner counts results reported by the game.
+type learner struct {
+	shooter
+	made, att int
+}
+
+func (l *learner) Result(_, _ st, made, attempts int) { l.made += made; l.att += attempts }
+
+func TestLearnerSeesResults(t *testing.T) {
+	l := &learner{shooter: shooter{hold: 5}}
+	g := &Game[st]{Offense: l, Rules: NBA, Rng: rand.New(rand.NewPCG(1, 2)), Possessions: 100}
+	r, err := g.Play()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.att != r.Chains || 2*l.made != r.Points {
+		t.Fatalf("learner saw %d/%d, game had %d chains and %d points", l.made, l.att, r.Chains, r.Points)
+	}
+}
