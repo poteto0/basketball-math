@@ -3,8 +3,8 @@ package model
 import (
 	"math"
 
-	"github.com/poteto0/basketball-math/utils/linalg"
-	"github.com/poteto0/basketball-math/utils/prob"
+	"github.com/poteto0/basketball-math/common/linalg"
+	"github.com/poteto0/basketball-math/common/prob"
 )
 
 // Analysis contains the closed-form properties of a team's absorbing chain.

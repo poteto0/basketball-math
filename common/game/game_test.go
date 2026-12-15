@@ -2,9 +2,10 @@ package game
 
 import (
 	"math/rand/v2"
+	"strings"
 	"testing"
 
-	"github.com/poteto0/basketball-math/utils/event"
+	"github.com/poteto0/basketball-math/common/event"
 )
 
 type st string
@@ -81,5 +82,22 @@ func TestLearnerSeesResults(t *testing.T) {
 	}
 	if l.att != r.Chains || 2*l.made != r.Points {
 		t.Fatalf("learner saw %d/%d, game had %d chains and %d points", l.made, l.att, r.Chains, r.Points)
+	}
+}
+
+func TestResultsCSV(t *testing.T) {
+	var buf strings.Builder
+	w, err := NewResultsCSV(&buf, []string{"team"}, []string{"share"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Record([]string{"A"}, 3, Result{Points: 101, Chains: 110}, 0.25); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if want := "team,game,points,chains,share\nA,3,101,110,0.2500\n"; buf.String() != want {
+		t.Fatalf("got %q, want %q", buf.String(), want)
 	}
 }

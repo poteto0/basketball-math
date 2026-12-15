@@ -64,8 +64,8 @@ $mamba=1$ の選手は外してもメンタルが下がらない = 打ち続け�
 
 ### 元実装からの変更点
 
-- **汎用エンジンに載せた**: `utils/game` の `game.Offense` と、結果でモデルの状態を更新する `game.Learner` を実装。
-  ログは `utils/event` の共通形式（`event.Recorder`）で、プレイヤー状態のログも Recorder として合成している（`event.Multi`）。
+- **汎用エンジンに載せた**: `common/game` の `game.Offense` と、結果でモデルの状態を更新する `game.Learner` を実装。
+  ログは `common/event` の共通形式（`event.Recorder`）で、プレイヤー状態のログも Recorder として合成している（`event.Multi`）。
 - **初期成功率**: 元実装では初回シュートまで成功率が 0 だった（各選手の初シュートが必ず外れる）。$s_p^{base}$ から始めるよう修正。
 - **ロジスティック**: 元実装は `Logistic` の引数順が入れ替わっており、実効的に $k=1, n_d=5$ だった（README の式とも一致）。
   sample 設定はその実効値を明示的に持つ。
@@ -82,14 +82,15 @@ go test ./...
 
 # 1 試合（100 ポゼッション）: イベントログと選手状態ログ
 go run ./cmd/mamba play -config configs/sample.json -events out/events.csv -state out/state.csv
-# エースのマンバ度 0..1 x エース人数のスイープ
-go run ./cmd/mamba sweep -games 1000 -num 1,2 -out out/sweep.csv
+# エースのマンバ度 0..1 x エース人数のスイープ（集計 + 試合ごとの結果）
+go run ./cmd/mamba sweep -games 1000 -num 1,2 -out out/sweep.csv -results out/sweep_games.csv
 
 # 可視化（uv, Python 3.14）
 cd viz && uv run viz.py all
 #   trajectories.png  メンタルと成功率の推移
 #   shooters.png      ポゼッションごとのシューターと成否, 得点推移
-#   sweep.png         マンバ度と得点・エースのシュートシェア
+#   sweep.png         マンバ度と得点・エースのシュートシェア（平均）
+#   sweep_box.png     同じく試合ごとのばらつき（ボックスプロット）
 ```
 
 ## 結果例
@@ -97,10 +98,13 @@ cd viz && uv run viz.py all
 ![trajectories](docs/trajectories.png)
 ![shooters](docs/shooters.png)
 ![sweep](docs/sweep.png)
+![sweep box](docs/sweep_box.png)
 
 - エースのマンバ度を 0 → 1 にすると、エースのシュートシェアは 17% → 23%（エース 2 人なら 34% → 44%）に増え、
   得点は 102.5 → 103.8（2 人: 107.8 → 110.9）/100 ポゼッションと緩やかに上がる（標準誤差 ≈ 0.45）。
   この設定ではエースの方が成功率が高い（65% vs 50%）ので、「外しても打ち続ける」ことは損になっていない。
+- ただし試合ごとのばらつき（得点の IQR ≈ 20 点）はマンバ度の効果（1〜3 点）よりはるかに大きい。
+  1 試合単位で「打ち続けたから勝った/負けた」を判断するのはほぼ不可能で、効果は多数試合の平均にしか現れない。
 - 回復 $h$ が毎ポゼッション全員に入るため、メンタルは全体としてほぼ線形に増え、選択確率の差は試合が進むほど小さくなる。
   ミスによる低下（$2\eta(1-mamba)$）はロールプレイヤーで 0.12 程度で、回復 2〜3 ポゼッション分にすぎない。
 

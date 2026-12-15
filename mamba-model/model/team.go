@@ -4,8 +4,8 @@ import (
 	"math"
 	"math/rand/v2"
 
-	"github.com/poteto0/basketball-math/utils/game"
-	"github.com/poteto0/basketball-math/utils/prob"
+	"github.com/poteto0/basketball-math/common/game"
+	"github.com/poteto0/basketball-math/common/prob"
 )
 
 // State is a node of a possession: inbound -> shooter (or fallback) -> shot.

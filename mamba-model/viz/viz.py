@@ -91,12 +91,55 @@ def plot_sweep(sweep: pd.DataFrame, out: Path) -> None:
     plt.close(fig)
 
 
+def style_box(bp: dict, color: str) -> None:
+    for box in bp["boxes"]:
+        box.set(facecolor=color + "40", edgecolor=color, linewidth=1.2)
+    for key in ("whiskers", "caps"):
+        for line in bp[key]:
+            line.set(color=color, linewidth=1)
+    for line in bp["medians"]:
+        line.set(color=TEXT, linewidth=1.8)
+    for f in bp["fliers"]:
+        f.set(marker="o", markersize=2.5, markerfacecolor=color, markeredgecolor="none", alpha=0.4)
+    for m in bp["means"]:
+        m.set(marker="D", markersize=4, markerfacecolor="white", markeredgecolor=TEXT)
+
+
+def plot_box(games: pd.DataFrame, out: Path) -> None:
+    """Distribution over simulated games at every grid point of the sweep."""
+    nums = sorted(games.mamba_num.unique())
+    levels = sorted(games.mamba_mental.unique())
+    width = 0.8 / len(nums)
+    fig, axes = plt.subplots(2, 1, figsize=(11, 7), sharex=True)
+    for ax, col, title in ((axes[0], "points", "Points per game"), (axes[1], "ace_share", "Ace shot share per game")):
+        for k, n in enumerate(nums):
+            d = games[games.mamba_num == n]
+            pos = [i + (k - (len(nums) - 1) / 2) * width for i in range(len(levels))]
+            bp = ax.boxplot([d[d.mamba_mental == m][col] for m in levels], positions=pos, widths=width * 0.85,
+                            patch_artist=True, showmeans=True)
+            style_box(bp, PLAYER_COLORS[k])
+            ax.plot([], [], color=PLAYER_COLORS[k], lw=6, alpha=0.5, label=f"{n} ace{'s' if n > 1 else ''}")
+        ax.set_title(title, loc="left", fontweight="bold")
+        ax.grid(axis="x", visible=False)
+    fig.legend(*axes[0].get_legend_handles_labels(), frameon=False, loc="upper right", ncol=len(nums))
+    axes[1].yaxis.set_major_formatter(lambda v, _: f"{v:.0%}")
+    axes[1].set_xticks(range(len(levels)), [f"{m:.1f}" for m in levels])
+    axes[1].set_xlabel("ace mamba mentality")
+    per = games.groupby(["mamba_num", "mamba_mental"]).size().iloc[0]
+    fig.suptitle(f"{per} simulated games per box  (box: IQR, line: median, ◇: mean, whiskers: 1.5 IQR)",
+                 x=0.02, ha="left", fontsize=9, color=TEXT2)
+    fig.tight_layout(rect=(0, 0, 1, 0.97))
+    fig.savefig(out / "sweep_box.png")
+    plt.close(fig)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["trajectories", "shooters", "sweep", "all"])
+    ap.add_argument("what", choices=["trajectories", "shooters", "sweep", "box", "all"])
     ap.add_argument("--events", type=Path, default=Path("../out/events.csv"))
     ap.add_argument("--state", type=Path, default=Path("../out/state.csv"))
     ap.add_argument("--sweep", type=Path, default=Path("../out/sweep.csv"))
+    ap.add_argument("--games", type=Path, default=Path("../out/sweep_games.csv"), help="per-game sweep results (box)")
     ap.add_argument("--out", type=Path, default=Path("../out/figs"))
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -106,6 +149,8 @@ def main() -> None:
         plot_shooters(pd.read_csv(args.events, keep_default_na=False), args.out)
     if args.what in ("sweep", "all"):
         plot_sweep(pd.read_csv(args.sweep), args.out)
+    if args.what in ("box", "all"):
+        plot_box(pd.read_csv(args.games), args.out)
     print(f"figures written to {args.out}")
 
 

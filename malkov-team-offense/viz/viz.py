@@ -118,6 +118,41 @@ def plot_possession(df: pd.DataFrame, iv: pd.DataFrame, teams: list[str], team: 
     plt.close(fig)
 
 
+def style_box(bp: dict, color: str) -> None:
+    for box in bp["boxes"]:
+        box.set(facecolor=color + "40", edgecolor=color, linewidth=1.5)
+    for key in ("whiskers", "caps"):
+        for line in bp[key]:
+            line.set(color=color, linewidth=1.2)
+    for line in bp["medians"]:
+        line.set(color=TEXT, linewidth=2)
+    for f in bp["fliers"]:
+        f.set(marker="o", markersize=3, markerfacecolor=color, markeredgecolor="none", alpha=0.5)
+    for m in bp["means"]:
+        m.set(marker="D", markersize=5, markerfacecolor="white", markeredgecolor=TEXT)
+
+
+def plot_box(games: pd.DataFrame, out: Path) -> None:
+    """Spread over many simulated games: points per game and points per chain, per team."""
+    teams = list(dict.fromkeys(games.team))
+    games = games.assign(ppc=games.points / games.chains)
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4.4))
+    for ax, col, title in ((axes[0], "points", "Points per game"), (axes[1], "ppc", "Points per chain")):
+        for k, team in enumerate(teams):
+            bp = ax.boxplot(games[games.team == team][col], positions=[k], widths=0.5, patch_artist=True,
+                            showmeans=True)
+            style_box(bp, TEAM_COLORS[k % len(TEAM_COLORS)])
+        ax.set_xticks(range(len(teams)), teams)
+        ax.grid(axis="x", visible=False)
+        ax.set_title(title, loc="left", fontweight="bold")
+    n = games.groupby("team").size().iloc[0]
+    fig.suptitle(f"{n} simulated games per team  (box: IQR, line: median, ◇: mean, whiskers: 1.5 IQR)",
+                 x=0.02, ha="left", fontsize=9, color=TEXT2)
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
+    fig.savefig(out / "box.png")
+    plt.close(fig)
+
+
 def draw_half_court(ax) -> None:
     kw = dict(color="#bbbbbb", lw=1, fill=False)
     ax.add_patch(Rectangle((-25, -5), 50, 47, **kw))
@@ -206,7 +241,8 @@ def animate(df: pd.DataFrame, iv: pd.DataFrame, teams: list[str], team: str, out
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["score", "possession", "network", "animate", "all"])
+    ap.add_argument("what", choices=["score", "possession", "network", "animate", "box", "all"])
+    ap.add_argument("--games", type=Path, default=Path("../out/games.csv"), help="per-game results (box)")
     ap.add_argument("--events", type=Path, default=Path("../out/events.csv"))
     ap.add_argument("--analysis", type=Path, default=Path("../out/analysis.json"))
     ap.add_argument("--out", type=Path, default=Path("../out/figs"))
@@ -219,7 +255,9 @@ def main() -> None:
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
-    if args.what != "network":
+    if args.what in ("box", "all"):
+        plot_box(pd.read_csv(args.games), args.out)
+    if args.what not in ("network", "box"):
         df = load_events(args.events, args.game)
         teams = list(dict.fromkeys(df.team))
         team = args.team or teams[0]

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 
-	"github.com/poteto0/basketball-math/utils/event"
+	"github.com/poteto0/basketball-math/common/event"
 )
 
 // State is a model state; its String is what the event log records.

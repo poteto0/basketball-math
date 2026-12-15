@@ -7,6 +7,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -16,9 +17,9 @@ import (
 	"path/filepath"
 	"text/tabwriter"
 
+	"github.com/poteto0/basketball-math/common/event"
+	"github.com/poteto0/basketball-math/common/game"
 	"github.com/poteto0/basketball-math/malkov-team-offense/model"
-	"github.com/poteto0/basketball-math/utils/event"
-	"github.com/poteto0/basketball-math/utils/game"
 )
 
 func main() {
@@ -72,21 +73,28 @@ func simulate(args []string) error {
 	poss := fs.Int("possessions", 100, "possessions per game")
 	logN := fs.Int("log", 1, "number of games per team written to the event log")
 	events := fs.String("events", "out/events.csv", "event log CSV")
+	results := fs.String("results", "out/games.csv", "per-game results CSV (for distributions)")
 	seed := fs.Uint64("seed", 1, "random seed")
 	fs.Parse(args)
 	teams, err := model.LoadTeams(*path)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(*events), 0o755); err != nil {
-		return err
-	}
-	f, err := os.Create(*events)
+	f, err := create(*events)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	w, err := event.NewCSV(f)
+	if err != nil {
+		return err
+	}
+	rf, err := create(*results)
+	if err != nil {
+		return err
+	}
+	defer rf.Close()
+	rw, err := game.NewResultsCSV(rf, []string{"team"}, nil)
 	if err != nil {
 		return err
 	}
@@ -110,6 +118,9 @@ func simulate(args []string) error {
 			if err != nil {
 				return err
 			}
+			if err := rw.Record([]string{team.Name}, i, r); err != nil {
+				return err
+			}
 			p := float64(r.Points)
 			sum, sumSq, chains = sum+p, sumSq+p*p, chains+float64(r.Chains)
 		}
@@ -119,8 +130,8 @@ func simulate(args []string) error {
 			math.Sqrt(max(sumSq/n-mean*mean, 0)), 100*mean/float64(*poss), chains/n/float64(*poss), sum/chains, a.EPP)
 	}
 	tw.Flush()
-	fmt.Printf("event log (%d games per team): %s\n", min(*logN, *games), *events)
-	return w.Flush()
+	fmt.Printf("event log (%d games per team): %s\nper-game results: %s\n", min(*logN, *games), *events, *results)
+	return errors.Join(w.Flush(), rw.Flush())
 }
 
 func estimate(args []string) error {
@@ -189,13 +200,20 @@ func printAnalysis(w io.Writer, a *model.Analysis) {
 	fmt.Fprintln(w)
 }
 
-func writeJSON(path string, v any) error {
+func create(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+		return nil, err
 	}
-	b, err := json.MarshalIndent(v, "", "  ")
+	return os.Create(path)
+}
+
+func writeJSON(path string, v any) error {
+	f, err := create(path)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, b, 0o644)
+	defer f.Close()
+	enc := json.NewEncoder(f)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
 }

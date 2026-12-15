@@ -91,8 +91,8 @@ go test ./...
 
 # 閉形式解析（EPP・中心性・エントロピー等）
 go run ./cmd/malkov analyze -teams configs/teams.json -json out/analysis.json
-# 各チーム 2000 試合 x 100 ポゼッション、1 試合目のイベントログを CSV に
-go run ./cmd/malkov simulate -games 2000 -possessions 100 -log 1 -events out/events.csv
+# 各チーム 2000 試合 x 100 ポゼッション、1 試合目のイベントログと全試合の結果を CSV に
+go run ./cmd/malkov simulate -games 2000 -possessions 100 -log 1 -events out/events.csv -results out/games.csv
 # ログから遷移行列を推定して再解析
 go run ./cmd/malkov simulate -games 300 -log 300 -events out/many.csv
 go run ./cmd/malkov estimate -events out/many.csv -alpha 1
@@ -105,6 +105,7 @@ uv run viz.py all --events ../out/events.csv --analysis ../out/analysis.json --o
 #   holding_share.png  ボール保持時間のシェア
 #   network.png        パスネットワーク（矢印=期待パス数, ノード=フロー中心性）
 #   possession.gif     ハーフコート上のボール保持アニメーション
+#   box.png            多数試合での得点・得点/連鎖のばらつき（ボックスプロット）
 ```
 
 チームは `configs/teams.json` で定義する（遷移の重みは行ごとに自動で正規化）。
@@ -120,6 +121,7 @@ uv run viz.py all --events ../out/events.csv --analysis ../out/analysis.json --o
 | Motion | 0.997 | 1.54 | 2.84 | 0.56 | 94.4 (sd 10.8) | 0.864 |
 | Heliocentric | 1.052 | 0.72 | 2.59 | 0.28 | 96.4 (sd 11.4) | 0.877 |
 
+- 1 試合の得点の IQR は約 15 点で、2 チームの平均差（2 点）よりずっと大きい（`docs/box.png`）。
 - 閉形式の EPP・パス数・フロー中心性はモンテカルロと一致（`model/model_test.go`）。
 - シミュレーションの得点/連鎖は EPP より低い。差はショットクロック違反で、純粋なマルコフ連鎖には現れない
   **時間制約のコスト**。保持時間の長い Heliocentric は EPP の優位（+0.055）が時間込みでは +0.013 まで縮む。
@@ -128,6 +130,7 @@ uv run viz.py all --events ../out/events.csv --analysis ../out/analysis.json --o
 - ネットワーク指標（エントロピー・クラスタリング）が高いことは、それ自体では得点効率を意味しない。
   効率は「誰が・どの結果で連鎖を終えるか」で決まる。
 
+![box](docs/box.png)
 ![network](docs/network.png)
 ![score](docs/score.png)
 ![possession](docs/possession.png)
@@ -143,12 +146,12 @@ configs/         チーム定義
 viz/             Python (uv) 可視化
 ```
 
-汎用部分はリポジトリ直下の `utils/` を使う（Go モジュールはリポジトリで 1 つ）。
+汎用部分はリポジトリ直下の `common/` を使う（Go モジュールはリポジトリで 1 つ）。
 
-- `utils/game`: ポゼッション・ショットクロック・得点・オフェンスリバウンドを回す汎用エンジン。モデルは
+- `common/game`: ポゼッション・ショットクロック・得点・オフェンスリバウンドを回す汎用エンジン。モデルは
   `game.Offense`（`Entry` / `Step` / `End` / `ORebProb`）を実装するだけでよい
-- `utils/event`: イベントログのスキーマと出力インターフェース `event.Recorder`（CSV 実装・ストリーム読み込み）
-- `utils/linalg`, `utils/prob`: 逆行列, サンプリング・エントロピー
+- `common/event`: イベントログのスキーマと出力インターフェース `event.Recorder`（CSV 実装・ストリーム読み込み）
+- `common/linalg`, `common/prob`: 逆行列, サンプリング・エントロピー
 
 ## 5. 今後の拡張
 

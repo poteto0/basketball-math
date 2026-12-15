@@ -6,6 +6,7 @@ package main
 
 import (
 	"encoding/csv"
+	"errors"
 	"flag"
 	"fmt"
 	"math"
@@ -16,9 +17,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/poteto0/basketball-math/common/event"
+	"github.com/poteto0/basketball-math/common/game"
 	"github.com/poteto0/basketball-math/mamba-model/model"
-	"github.com/poteto0/basketball-math/utils/event"
-	"github.com/poteto0/basketball-math/utils/game"
 )
 
 func main() {
@@ -130,7 +131,8 @@ func sweep(args []string) error {
 	poss := fs.Int("possessions", 100, "possessions per game")
 	nums := fs.String("num", "1,2", "comma separated mamba_num values")
 	steps := fs.Int("steps", 10, "mamba_mental grid: 0, 1/steps, ..., 1")
-	out := fs.String("out", "out/sweep.csv", "result CSV")
+	out := fs.String("out", "out/sweep.csv", "summary CSV (one row per grid point)")
+	results := fs.String("results", "out/sweep_games.csv", "per-game results CSV (for distributions)")
 	seed := fs.Uint64("seed", 1, "random seed")
 	fs.Parse(args)
 	base, err := model.LoadConfig(*cfgPath)
@@ -142,6 +144,15 @@ func sweep(args []string) error {
 		return err
 	}
 	defer f.Close()
+	rf, err := create(*results)
+	if err != nil {
+		return err
+	}
+	defer rf.Close()
+	rw, err := game.NewResultsCSV(rf, []string{"mamba_num", "mamba_mental"}, []string{"ace_share", "ace_fg"})
+	if err != nil {
+		return err
+	}
 	w := csv.NewWriter(f)
 	w.Write([]string{"mamba_num", "mamba_mental", "points_mean", "points_sd", "ace_share", "ace_fg", "fallback_share"})
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
@@ -167,12 +178,18 @@ func sweep(args []string) error {
 				}
 				p := float64(r.Points)
 				sum, sumSq = sum+p, sumSq+p*p
+				var gAtt, gMade float64
 				for j, pl := range team.Players {
 					playerAtt += float64(pl.Attempts)
 					if j < n {
-						aceAtt += float64(pl.Attempts)
-						aceMade += float64(pl.Made)
+						gAtt += float64(pl.Attempts)
+						gMade += float64(pl.Made)
 					}
+				}
+				aceAtt, aceMade = aceAtt+gAtt, aceMade+gMade
+				labels := []string{strconv.Itoa(n), strconv.FormatFloat(cfg.MambaMental, 'f', 3, 64)}
+				if err := rw.Record(labels, i, r, gAtt/float64(*poss), gMade/math.Max(gAtt, 1)); err != nil {
+					return err
 				}
 			}
 			g, total := float64(*games), float64(*games**poss)
@@ -189,6 +206,6 @@ func sweep(args []string) error {
 	}
 	tw.Flush()
 	w.Flush()
-	fmt.Println("sweep:", *out)
-	return w.Error()
+	fmt.Println("sweep:", *out, "per-game:", *results)
+	return errors.Join(w.Error(), rw.Flush())
 }

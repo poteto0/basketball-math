@@ -3,7 +3,7 @@ package model
 import (
 	"io"
 
-	"github.com/poteto0/basketball-math/utils/event"
+	"github.com/poteto0/basketball-math/common/event"
 )
 
 // Counter accumulates observed transitions for maximum-likelihood estimation

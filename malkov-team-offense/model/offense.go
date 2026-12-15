@@ -4,8 +4,8 @@ import (
 	"math"
 	"math/rand/v2"
 
-	"github.com/poteto0/basketball-math/utils/game"
-	"github.com/poteto0/basketball-math/utils/prob"
+	"github.com/poteto0/basketball-math/common/game"
+	"github.com/poteto0/basketball-math/common/prob"
 )
 
 // Time model of the chain: entries take a fixed time before the first touch,

@@ -5,8 +5,8 @@ import (
 	"math/rand/v2"
 	"testing"
 
-	"github.com/poteto0/basketball-math/utils/event"
-	"github.com/poteto0/basketball-math/utils/game"
+	"github.com/poteto0/basketball-math/common/event"
+	"github.com/poteto0/basketball-math/common/game"
 )
 
 // A simulated game log round-trips through CSV into estimable counters.
